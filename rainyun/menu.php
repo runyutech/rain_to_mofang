@@ -62,5 +62,15 @@ return [
             'chinese_tw' => '裸金屬物理機', # 台湾
             'english' => 'Rbm List', # 英文
         ],
+    ],
+    [
+        'name' => '对象存储列表', # 链接名称
+        'url'  => 'Rainyun://AdminIndex/roslist', # 链接格式   插件名://控制器名/方法
+        'custom' => 0, # 是否为自定义路由
+        'lang' => [ # 菜单多语言
+            'chinese' => '对象存储列表', # 中文
+            'chinese_tw' => '對象存儲列表', # 台湾
+            'english' => 'Ros List', # 英文
+        ],
     ]
 ];

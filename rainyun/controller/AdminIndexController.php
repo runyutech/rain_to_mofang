@@ -1014,6 +1014,328 @@ class AdminIndexController extends PluginAdminBaseController
         return json($plan, 200, ['Content-Type' => 'application/json; charset=UTF-8']);
     }
 
+    public function roslist()
+    {
+        if(!file_exists("./plugins/servers/rainyunros/rainyunros.php")){
+            return '<script>window.location.replace("'.shd_addon_url('Rainyun://AdminIndex/status').'");</script>';
+        }
+        $this->assign('Title','对象存储列表');
+        return $this->fetch('/roslist');
+    }
+
+    public function roslistapi()
+    {
+        $servers_data = \think\Db::name('servers')
+            ->where('type', 'rainyunros')
+            ->field('hostname, password, gid')
+            ->select();
+        if(empty($servers_data)){
+            return json(["code"=>500,"msg"=>"未找到雨云对象存储服务器配置"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+        }
+        $plan = $this->mh_curl($servers_data[0]["hostname"]."/product/ros/plans",null,30,"GET",["Content-Type: application/json; charset=utf-8", "x-api-key: " . $servers_data[0]["password"]]);
+        return json($plan, 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+    }
+
+    public function roslistproducts()
+    {
+        $gid = \think\Db::name('servers')
+            ->where('type', 'rainyunros')
+            ->value('gid');
+        $productsData = \think\Db::name('products')
+            ->where('server_group', $gid)
+            ->select()
+            ->toArray();
+        $data = ["code"=>200,"data"=>$productsData];
+        return json($data, 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+    }
+
+    /**
+     * 读取对象存储的创建折扣；接口不支持时按原价计算
+     */
+    private function getRosDiscount($hostname, $password)
+    {
+        $default = ["1"=>1,"3"=>1,"6"=>1,"12"=>1];
+        $res = $this->mh_curl($hostname."/product/ros/discount-percent?type=create",null,30,"GET",["Content-Type: application/json; charset=utf-8", "x-api-key: ".$password]);
+        if(($res["code"] ?? 0) == 200 && isset($res["data"]["default"]) && is_array($res["data"]["default"])){
+            foreach ($default as $k => $v){
+                $val = $res["data"]["default"][$k] ?? null;
+                if($val !== null && $val !== "") $default[$k] = $val;
+            }
+        }
+        return $default;
+    }
+
+    /**
+     * 根据套餐价格生成产品价格数据
+     */
+    private function buildRosPricingData($price, array $default)
+    {
+        return [
+            "monthly"=>$price*($default["1"]?:1),//月付
+            "quarterly"=>$price*($default["3"]?:1)*3,//季付
+            "semiannually"=>$price*($default["6"]?:1)*6,//半年付
+            "annually"=>$price*($default["12"]?:1)*12,//年付
+        ];
+    }
+
+    public function rosoperateapi()
+    {
+        $navigation_warning = false;
+        $servers_data = \think\Db::name('servers')
+            ->where('type', 'rainyunros')
+            ->field('hostname, password, gid')
+            ->select();
+        if(empty($servers_data)){
+            return json(["code"=>500,"msg"=>"未找到雨云对象存储服务器配置"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+        }
+        $res = $this->mh_curl($servers_data[0]["hostname"]."/product/ros/plans",null,30,"GET",["Content-Type: application/json; charset=utf-8", "x-api-key: " . $servers_data[0]["password"]]);
+        if(($res["code"] ?? 0) != 200) return json(["code"=>500,"msg"=>"连接雨云失败(0)"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+        $planres = $res["data"];
+        if(!is_array($planres)) return json(["code"=>500,"msg"=>"雨云套餐数据格式无效"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+        $default = $this->getRosDiscount($servers_data[0]["hostname"], $servers_data[0]["password"]);
+        $productsData = \think\Db::name('products')
+            ->where('server_group', $servers_data[0]["gid"])
+            ->select()
+            ->toArray();
+        $products = [];
+        foreach ($productsData as $item){
+            $products[(string)$item["config_option1"]] = $item;
+        }
+        $plan = [];
+        foreach ($planres as $item){
+            if(!is_array($item) || !isset($item["id"])) continue;
+            $plan[(string)$item["id"]] = $item;
+        }
+        try{
+            $region_list = $this->getRegionListData();
+        }catch(\Exception $e){
+            return json(["code"=>500,"msg"=>"读取分区数据失败：".$e->getMessage()], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+        }
+        $IdList = input("post.id");
+        if(!$this->hasValidSelectedIds($IdList)) return json(["code"=>400,"msg"=>"请选择有效的同步套餐"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+        $region_names = $this->getSubmittedRegionNames();
+        $unknown_regions = $this->getUnknownPlanRegions($IdList, $plan, $region_list, $region_names);
+        if(count($unknown_regions) > 0) return json(["code"=>400,"msg"=>"请先填写未识别分区名称","data"=>["unknown_regions"=>$unknown_regions]], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+        $navigation_selection = $this->getRequestedNavigationSelection($IdList, $products, "对象存储");
+        if($navigation_selection === false) return json(["code"=>400,"msg"=>"新商品必须选择有效的会员中心导航选项"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+        foreach ($IdList as $item){
+            $item = (string)$item;
+            if(!isset($plan[$item])) return json(["code"=>404,"msg"=>"ID不存在"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+            $this_region = (string)($plan[$item]["region"] ?? "");
+            $line = (string)($plan[$item]["line"] ?? "");
+            $region_name = $this->getRegionDisplayName($this_region, $line, $region_list, $region_names);
+            $plan_chinese = trim((string)($plan[$item]["chinese"] ?? ""));
+            if($plan_chinese === "") $plan_chinese = (string)($plan[$item]["plan_name"] ?? $item);
+            $product_name = trim($region_name." ".$plan_chinese);
+            $price = (float)($plan[$item]["price"] ?? 0);
+            $pricing_data = $this->buildRosPricingData($price, $default);
+
+            if(isset($products[$item])){
+                if(!$this->updateUnknownRegionGroupName($products[$item]["gid"], $this_region, $line, $region_list, $region_names)){
+                    return json(["code"=>500,"msg"=>"更新未知分区商品分组名称失败"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+                }
+                $pid = $products[$item]["id"];
+                $data = [
+                    "name"=>$product_name,
+                    "description"=>"",
+                    "hidden"=>empty($plan[$item]["is_selling"]) ? 1 : 0,
+                    "config_option1"=>(string)$plan[$item]["id"],
+                    "update_time"=>time(),
+                ];
+                $product_changed = false;
+                foreach ($data as $field => $val){
+                    $old_val = isset($products[$item][$field]) ? $products[$item][$field] : null;
+                    if((string)$old_val !== (string)$val){
+                        $product_changed = true;
+                        break;
+                    }
+                }
+                if($product_changed){
+                    Db::name('products')->where('id', $pid)->update($data);
+                }
+                $pricing_exist = Db::name('pricing')
+                    ->where('type', "product")
+                    ->where('relid', $pid)
+                    ->find();
+                if($pricing_exist){
+                    $need_update = false;
+                    foreach ($pricing_data as $k => $v){
+                        if(!isset($pricing_exist[$k]) || abs((float)$pricing_exist[$k] - (float)$v) > 0.001){
+                            $need_update = true;
+                            break;
+                        }
+                    }
+                    if($need_update){
+                        Db::name('pricing')->where('id', $pricing_exist["id"])->update($pricing_data);
+                    }
+                }else{
+                    $pricing_data["type"] = "product";
+                    $pricing_data["currency"] = 1;
+                    $pricing_data["relid"] = $pid;
+                    Db::name('pricing')->insert($pricing_data);
+                }
+                $products[$item] = array_merge($products[$item], $data);
+                continue;
+            }
+
+            if(empty($plan[$item]["is_selling"])) continue;
+
+            $gid = 0;
+            $firstgid = 0;
+            foreach ($plan as $key => $value){
+                if((string)($value["region"] ?? "") === $this_region && (string)($value["line"] ?? "") === $line && isset($products[(string)$key])){
+                    $gid = $products[(string)$key]["gid"];
+                    break;
+                }
+            }
+            if(empty($gid)){
+                //选定一级组
+                foreach ($products as $it){
+                    $result = Db::name('product_groups')
+                        ->where('id', $it["gid"])
+                        ->find();
+                    if($result) $firstgid = $result['gid'];
+                    break;
+                }
+                if(empty($firstgid)){
+                    $result = Db::name('product_groups')
+                        ->where('name', "对象存储")
+                        ->find();
+                    if($result){
+                        $firstgid = $result["id"];
+                    }else{
+                        $product_first_groups = [
+                            "name"=>"对象存储",
+                            "hidden"=>0,
+                            "create_time"=>time(),
+                            "update_time"=>time(),
+                            "is_upstream"=>0,
+                            "zjmf_api_id"=>0,
+                        ];
+                        $firstgid = Db::name('product_first_groups')->insertGetId($product_first_groups);
+                        if(!$firstgid){
+                            return json(["code"=>500,"msg"=>"插入数据库失败"], 500, ['Content-Type' => 'application/json; charset=UTF-8']);
+                        }
+                    }
+                }
+                $existing_gid = $this->findProductGroupIdByRegion($products, $plan, $this_region, $line, $region_name);
+                if($existing_gid > 0){
+                    $gid = $existing_gid;
+                    $existing_group = Db::name('product_groups')->where('id', $gid)->find();
+                    if($existing_group) $firstgid = $existing_group['gid'];
+                }else{
+                    $product_groups = [
+                        "name"=>$region_name,
+                        "type"=>1,
+                        "create_time"=>time(),
+                        "update_time"=>time(),
+                        "gid"=>$firstgid,
+                        "tpl_type"=>"default",
+                    ];
+                    $gid = Db::name('product_groups')->insertGetId($product_groups);
+                }
+            }else{
+                $result = Db::name('product_groups')
+                    ->where('id', $gid)
+                    ->find();
+                if($result) $firstgid = $result['gid'];
+            }
+            if(!$this->updateUnknownRegionGroupName($gid, $this_region, $line, $region_list, $region_names)){
+                return json(["code"=>500,"msg"=>"更新未知分区商品分组名称失败"], 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+            }
+            $new_products = [
+                "type"=>"cloud",
+                "gid"=>$gid,
+                "name"=>$product_name,
+                "description"=>"",
+                "host"=>'{"show":"1","modify":0,"prefix":"ros","rule":{"upper":"1","lower":"1","num":"1","len_num":"10"}}',
+                "is_domain"=>0,
+                "hidden"=>0,
+                "password"=>'{"show":"0","modify":0,"rule":{"len_num":"20","upper":"1","lower":"1","num":"1","special":"1"}}',
+                "show_domain_options"=>0,
+                "welcome_email"=>0,
+                "stock_control"=>0,
+                "qty"=>0,
+                "prorata_billing"=>0,
+                "prorata_date"=>0,
+                "prorata_charge_next_month"=>0,
+                "pay_type"=>'{"pay_type":"recurring","pay_hour_cycle":"720","pay_day_cycle":"30","pay_ontrial_status":0,"pay_ontrial_cycle":"1","pay_ontrial_num":"0","pay_ontrial_condition":["email","phone","realname"],"pay_ontrial_cycle_type":"day","pay_ontrial_num_rule":"1","clientscount_rule":"0"}',
+                "pay_method"=>'prepayment',
+                "allow_qty"=>1,
+                "server_type"=>"",
+                "auto_setup"=>"payment",
+                "server_group"=>$servers_data[0]["gid"],
+                "config_option1"=>(string)$plan[$item]["id"],
+                "config_option2"=>"",
+                "config_option3"=>"",
+                "config_option4"=>"",
+                "config_option5"=>"",
+                "config_option6"=>"",
+                "config_option7"=>"",
+                "config_option8"=>"",
+                "config_option9"=>"",
+                "config_option10"=>"",
+                "config_option11"=>"",
+                "config_option12"=>"",
+                "config_option13"=>"",
+                "config_option14"=>"",
+                "config_option15"=>"",
+                "config_option16"=>"",
+                "config_option17"=>"",
+                "config_option18"=>"",
+                "config_option19"=>"",
+                "config_option20"=>"",
+                "config_option21"=>"",
+                "config_option22"=>"",
+                "config_option23"=>"",
+                "config_option24"=>"",
+                "billing_cycle_upgrade"=>"",
+                "overages_enabled"=>"",
+                "affiliate_pay_type"=>"default",
+                "create_time"=>time(),
+                "update_time"=>time(),
+                "auto_create_config_options"=>0,
+                "groupid"=>3,
+                "api_type"=>"normal",
+                "app_type"=>"",
+                "location_version"=>0,
+                "upstream_version"=>0,
+                "is_truename"=>$region_list["is_truename"][$this_region] ?? true,
+                "product_shopping_url"=>"",
+                "product_group_url"=>"",
+                "cancel_control"=>1,
+                "order"=>100,
+                "upstream_auto_setup"=>"",
+                "upstream_cycle"=>"",
+            ];
+            $pid = Db::name('products')->insertGetId($new_products);
+            $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' || $_SERVER['SERVER_PORT'] == 443) || (!empty($_SERVER['REQUEST_SCHEME']) && $_SERVER['REQUEST_SCHEME'] === 'https');
+            $protocol = $isHttps ? 'https://' : 'http://';
+            $url = $protocol . $_SERVER['HTTP_HOST'];
+            $data = [
+                "product_shopping_url"=>$url."/cart?action=configureproduct&amp;pid=".$pid,
+                "product_group_url"=>$url."/cart?gid=".$gid."&amp;fid=".$firstgid,
+            ];
+            $products[$item] = array_merge($new_products,$data,["id"=>$pid]);
+            Db::name('products')
+                ->where('id', $pid)
+                ->update($data);
+            $new_pricing = array_merge(["type"=>"product","currency"=>1,"relid"=>$pid], $pricing_data, [
+                "onetime"=>-1.00,"hour"=>-1.00,"day"=>-1.00,"biennially"=>-1.00,"triennially"=>-1.00,"fourly"=>-1.00,"fively"=>-1.00,"sixly"=>-1.00,"sevenly"=>-1.00,"eightly"=>-1.00,"ninely"=>-1.00,"tenly"=>-1.00,
+            ]);
+            Db::name('pricing')->insert($new_pricing);
+            if(($navigation_selection["nav_item_id"] > 0 || !empty($navigation_selection["create_mode"]))
+                && !$this->addProductToNavigation($navigation_selection, $pid, "对象存储", '{"chinese":"对象存储","chinese_tw":"對象存儲","english":"Object Storage"}', $url)){
+                $navigation_warning = true;
+            }
+        }
+        $data = ["code"=>200,"msg"=>"操作完成"];
+        if($navigation_warning){
+            $data["msg"] = "操作完成，但未添加前台导航，请检查本次操作的导航选择";
+        }
+        return json($data, 200, ['Content-Type' => 'application/json; charset=UTF-8']);
+    }
+
     /**
      * 对接模块定义：key => 目录/模块名、服务器组名称、GitHub 仓库
      */
@@ -1034,6 +1356,11 @@ class AdminIndexController extends PluginAdminBaseController
                 "type" => "rainyunrbm",
                 "name" => "雨云裸金属物理机",
                 "repo" => "runyutech/mofang-rbm",
+            ],
+            "ros" => [
+                "type" => "rainyunros",
+                "name" => "雨云对象存储",
+                "repo" => "runyutech/mofang-ros",
             ],
         ];
     }
@@ -1392,6 +1719,7 @@ class AdminIndexController extends PluginAdminBaseController
         $config = [
             "rbm" => ["server" => "rainyunrbm", "path" => "/product/rbm/models", "selling_only" => false],
             "rgs" => ["server" => "rainyunrgs", "path" => "/product/rgs/plans", "selling_only" => true],
+            "ros" => ["server" => "rainyunros", "path" => "/product/ros/plans", "selling_only" => true],
             "rcs" => ["server" => "rainyunrcs", "path" => "/product/rcs/plans".($isRgpu ? "?is_rgpu=true" : ""), "selling_only" => true],
         ];
         if(!is_string($type) || !isset($config[$type])){

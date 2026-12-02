@@ -1,4 +1,23 @@
   <section class="admin-main">
+    <style>
+      .batch-operate-fab-wrap{position:fixed;right:30px;bottom:30px;z-index:1050;display:flex;align-items:center;cursor:pointer;}
+      .batch-operate-fab{position:relative;width:60px;height:60px;border-radius:50%;background:#dc3545;color:#fff;border:none;box-shadow:0 6px 16px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center;font-size:22px;cursor:pointer;transition:transform .15s ease,box-shadow .15s ease;}
+      .batch-operate-fab-wrap:hover .batch-operate-fab{transform:translateY(-2px);box-shadow:0 10px 22px rgba(0,0,0,.3);color:#fff;}
+      .batch-operate-fab:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none;}
+      .batch-operate-fab.has-selection{animation:batchFabPulse 1.8s infinite;}
+      @keyframes batchFabPulse{0%{box-shadow:0 6px 16px rgba(220,53,69,.35),0 0 0 0 rgba(220,53,69,.5);}70%{box-shadow:0 6px 16px rgba(220,53,69,.35),0 0 0 14px rgba(220,53,69,0);}100%{box-shadow:0 6px 16px rgba(220,53,69,.35),0 0 0 0 rgba(220,53,69,0);}}
+      .batch-operate-fab-label{margin-right:10px;padding:6px 14px;border-radius:20px;background:#fff;color:#dc3545;border:1px solid #dc3545;font-size:13px;font-weight:600;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,.12);cursor:pointer;}
+      .batch-operate-fab-wrap.is-disabled .batch-operate-fab-label{color:#8a8a8a;border-color:#c9c9c9;background:#f5f5f5;cursor:not-allowed;}
+      .batch-operate-fab-badge{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:#fff;color:#dc3545;font-size:12px;font-weight:600;line-height:22px;text-align:center;display:none;}
+      .batch-operate-fab.has-selection .batch-operate-fab-badge{display:block;}
+    </style>
+    <div class="batch-operate-fab-wrap is-disabled" id="batchOperateFabWrap" title="批量操作">
+      <span class="batch-operate-fab-label" id="batchOperateFabLabel">请先勾选商品</span>
+      <button type="button" class="batch-operate-fab" id="batchOperateFab" data-toggle="modal" data-target="#operate" title="批量操作" disabled>
+        <i class="fas fa-tasks"></i>
+        <span class="batch-operate-fab-badge" id="selected-count-badge">0</span>
+      </button>
+    </div>
     <div class="container-fluid">
       <div class="page-container">
         <div class="card">
@@ -16,8 +35,13 @@
             </div>
             <div class="tab-content mt-4">
               <div class="table-body table-responsive">
+                <div class="mb-2">
+                  <button type="button" class="btn btn-outline-primary btn-sm" id="selectAllRows">全选</button>
+                  <button type="button" class="btn btn-outline-success btn-sm" id="selectImportedRows">全选已导入</button>
+                  <button type="button" class="btn btn-outline-info btn-sm" id="selectNotImportedRows">全选未导入</button>
+                </div>
                 <table class="table table-bordered table-hover">
-                  <caption>选中的项目： <button type="button" class="btn btn-danger btn-sm" data-toggle="modal" data-target="#operate">批量操作</button></caption>
+                  <caption>选中的项目： <span id="selected-count" class="text-muted">未选择</span></caption>
                   <thead class="thead-light">
                     <tr>
                       <th class="checkbox">
@@ -96,8 +120,50 @@
 	    var isRgpu = '{$IsRgpu}' === 'true';
         $(document).ready(function() {
             $('#customCheckHead').change(function() {
-                $('.row-checkbox').prop('checked', $(this).is(':checked'));
+                $('.row-checkbox:not(:disabled)').prop('checked', $(this).is(':checked'));
+                syncSelectionState();
             });
+            $('#selectAllRows').click(function() {
+                selectRows('all');
+            });
+            $('#selectImportedRows').click(function() {
+                selectRows('imported');
+            });
+            $('#selectNotImportedRows').click(function() {
+                selectRows('notimported');
+            });
+            $('#batchOperateFabLabel').click(function() {
+                if($('#batchOperateFab').prop('disabled')) return;
+                $('#operate').modal('show');
+            });
+            $(document).on('change', '.row-checkbox', syncSelectionState);
+            function selectRows(type) {
+                var $rows = $('.row-checkbox:not(:disabled)');
+                if(type === 'imported') {
+                    $rows = $rows.filter(function() { return $(this).closest('tr').attr('data-imported') === '1'; });
+                } else if(type === 'notimported') {
+                    $rows = $rows.filter(function() { return $(this).closest('tr').attr('data-imported') === '0'; });
+                }
+                if(type === 'all') {
+                    var checkAll = $rows.length === 0 || $rows.filter(':checked').length !== $rows.length;
+                    $rows.prop('checked', checkAll);
+                } else {
+                    var check = $rows.length > 0 && $rows.filter(':checked').length !== $rows.length;
+                    $('.row-checkbox').prop('checked', false);
+                    $rows.prop('checked', check);
+                }
+                syncSelectionState();
+            }
+            function syncSelectionState() {
+                var $all = $('.row-checkbox:not(:disabled)');
+                var $checked = $all.filter(':checked');
+                $('#customCheckHead').prop('checked', $all.length > 0 && $checked.length === $all.length);
+                $('#selected-count').text($checked.length > 0 ? '已选 ' + $checked.length + ' 项' : '未选择');
+                $('#selected-count-badge').text($checked.length);
+                $('#batchOperateFab').toggleClass('has-selection', $checked.length > 0).prop('disabled', $checked.length === 0);
+                $('#batchOperateFabWrap').toggleClass('is-disabled', $checked.length === 0);
+                $('#batchOperateFabLabel').text($checked.length > 0 ? '批量操作' : '请先勾选商品');
+            }
             var operationRunning = false;
             var syncFinished = false;
             var preflightDone = false;
@@ -515,10 +581,12 @@
               var qty_Cell = $('<td>').text(this_data.qty);
               tr.append(qty_Cell);
           }
+          // 标记该行商品是否已导入
+          tr.attr('data-imported', isexist ? '1' : '0');
           // 将行添加到表格体中  
           tableBody.append(tr);  
         }
-        }); 
+        });
         } else {
             finishListLoading((response && response.msg) || '雨云套餐数据格式无效');
             return;
