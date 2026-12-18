@@ -1,10 +1,9 @@
 {
   "name": {
-    "us-la1": {
-      "": "美国洛杉矶一区"
-    },
     "us-la2": {
-      "": "美国洛杉矶二区"
+      "": "美国洛杉矶二区",
+      "2c": "美国二区",
+      "4837": "美国一区"
     },
     "cn-hk1": {
       "": "中国香港",
@@ -80,7 +79,6 @@
   },
   "white": "大陆产品进行http业务前需要对域名进行备案后在上方添加过白（深圳区域可自动过白），湖北十堰区域需填写服务器 IP 和用途；绍兴、镇江区域域名过白需发起工单进行申请",
   "is_truename": {
-    "us-la1": false,
     "us-la2": false,
     "cn-hk1": false,
     "cn-nb1": true,
@@ -98,7 +96,6 @@
     "de-ff1": false
   },
   "ip_n": {
-    "us-la1": 3,
     "us-la2": 3,
     "cn-hk1": 3,
     "cn-nb1": 3,
@@ -116,14 +113,13 @@
     "de-ff1": 2
   },
   "nat": {
-    "us-la1": false,
     "us-la2": false,
     "cn-hk1": false,
     "cn-nb1": false,
     "cn-sy1": false,
-    "cn-sq1": true,
+    "cn-sq1": false,
     "cn-gz1": false,
-    "cn-cq1": true,
+    "cn-cq1": false,
     "cn-xy1": false,
     "cn-zj1": false,
     "jp-tk1": false,
@@ -315,12 +311,9 @@
     }
   },
   "ip_type": {
-    "us-la1": {
-      "": "普通IP (未附加防御)"
-    },
     "us-la2": {
       "": "普通IP (未附加防御)",
-      "home_ip": "家庭IP(外贸专用，支持TikTok/GPT)",
+      "home_ip": "isp住宅IP(外贸专用，支持TikTok/GPT)",
       "us_ddosip": "300G+ 美国高防(+UDP拦截)"
     },
     "cn-hk1": {
@@ -363,7 +356,8 @@
     },
     "cn-zj1": {
       "": "200G 镇江BGP高防",
-      "zj_cnip": "200G 镇江BGP高防(封海外)"
+      "zj_cnip": "200G 镇江BGP高防(封海外)",
+      "zj_dxip": "100G 镇江电信高防(封udp)"
     },
     "jp-tk1": {
       "": "普通IP (未附加防御)",
