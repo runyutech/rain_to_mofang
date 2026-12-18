@@ -1,9 +1,9 @@
 {
   "name": {
     "us-la2": {
-      "": "美国洛杉矶二区",
-      "2c": "美国二区",
-      "4837": "美国一区"
+      "": "美国洛杉矶",
+      "2c": "美国洛杉矶二区",
+      "4837": "美国洛杉矶一区"
     },
     "cn-hk1": {
       "": "中国香港",
@@ -117,9 +117,9 @@
     "cn-hk1": false,
     "cn-nb1": false,
     "cn-sy1": false,
-    "cn-sq1": false,
+    "cn-sq1": true,
     "cn-gz1": false,
-    "cn-cq1": false,
+    "cn-cq1": true,
     "cn-xy1": false,
     "cn-zj1": false,
     "jp-tk1": false,
